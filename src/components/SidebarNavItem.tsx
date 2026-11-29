@@ -12,6 +12,7 @@ import {
   PresentationChartLineIcon,
   CreditCardIcon,
   ClipboardDocumentCheckIcon,
+  ClockIcon,
 } from '@heroicons/react/24/outline'
 
 export function SidebarNavItem({
@@ -20,7 +21,7 @@ export function SidebarNavItem({
   children,
 }: {
   href: string
-  icon: 'cube' | 'users' | 'purchases' | 'sales' | 'customers' | 'advances' | 'bills' | 'stats' | 'payouts' | 'approvals'
+  icon: 'cube' | 'users' | 'purchases' | 'sales' | 'customers' | 'advances' | 'bills' | 'stats' | 'payouts' | 'approvals' | 'unpaid'
   children: string
 }) {
   const pathname = usePathname()
@@ -45,6 +46,8 @@ export function SidebarNavItem({
       ? CreditCardIcon
       : icon === 'approvals'
       ? ClipboardDocumentCheckIcon
+      : icon === 'unpaid'
+      ? ClockIcon
       : CubeIcon // Default icon
 
 

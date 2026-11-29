@@ -4,6 +4,7 @@ import React from "react";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { isStockCorrection } from "@/lib/parties";
 import { ArrowLeftIcon } from "@heroicons/react/24/outline";
 import PLStatement, { periodRange, rangeOf, type Period } from "./statement";
 
@@ -60,7 +61,7 @@ export default function ProfitLossPage() {
           fetchAll((a, b) => supabase.from("customers").select("id, name, opening_balance").order("id").range(a, b)),
           fetchAll((a, b) => supabase.from("suppliers").select("id, name, opening_balance").order("id").range(a, b)),
           fetchAll((a, b) => supabase.from("products").select("id, name").order("id").range(a, b)),
-          fetchAll((a, b) => supabase.from("stock_moves").select("id, kind, product_id, customer_id, supplier_id, qty, price_per_unit, ts, bill_date").order("id").range(a, b)),
+          fetchAll((a, b) => supabase.from("stock_moves").select("id, kind, product_id, customer_id, supplier_id, qty, price_per_unit, ts, bill_date, notes").order("id").range(a, b)),
           fetchAll((a, b) => supabase.from("bill_adjustments").select("id, customer_id, type, amount, created_at").order("id").range(a, b)),
           fetchAll((a, b) => supabase.from("payments").select("id, ts, party_type, direction, customer_id, party_id, other_name, amount, notes, bill_no, method").order("id").range(a, b)),
       ]);
@@ -132,7 +133,7 @@ export default function ProfitLossPage() {
     const supMap: Record<number, { name: string; balance: number }> = {};
     raw.suppliers.forEach((s: any) => { supMap[s.id] = { name: s.name || "Unknown", balance: allTime ? Number(s.opening_balance) || 0 : 0 }; });
     raw.moves.forEach((m: any) => {
-        if (m.kind !== "purchase" || !supMap[m.supplier_id] || !within(moveDay(m))) return;
+        if (m.kind !== "purchase" || !supMap[m.supplier_id] || isStockCorrection(m.notes) || !within(moveDay(m))) return;
         const v = (Number(m.qty) || 0) * (Number(m.price_per_unit) || 0);
         supMap[m.supplier_id].balance += v;
         bought += v;

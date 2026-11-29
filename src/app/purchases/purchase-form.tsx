@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { format } from "date-fns";
+import { normalizePartyName } from "@/lib/parties";
 
 /* ================= TYPES ================= */
 
@@ -175,19 +176,22 @@ export default function PurchaseForm({ onSaveSuccess }: Props) {
     try {
       let supplierId: number;
 
+      const cleanName = supplierName.replace(/\s+/g, " ").trim();
       const existingSupplier = suppliers.find(
-        (s) => s.name?.toLowerCase() === supplierName.toLowerCase()
+        (s) => normalizePartyName(s.name) === normalizePartyName(cleanName)
       );
 
       if (existingSupplier) {
         supplierId = existingSupplier.id;
       } else {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from("suppliers")
-          .insert({ name: supplierName })
+          .insert({ name: cleanName })
           .select("id")
           .single();
-        supplierId = data!.id;
+        if (error || !data) throw new Error("Could not create supplier: " + (error?.message || "unknown error"));
+        supplierId = data.id;
+        setSuppliers((prev) => [...prev, { id: data.id, name: cleanName, opening_balance: 0 }]);
       }
 
       for (const row of validRows) {
@@ -219,7 +223,7 @@ export default function PurchaseForm({ onSaveSuccess }: Props) {
         }
 
         const isGranite = row.material?.toLowerCase() === "granite" || isGraniteSupplier;
-        await supabase.from("stock_moves").insert({
+        const { error: moveErr } = await supabase.from("stock_moves").insert({
           kind: "purchase",
           supplier_id: supplierId,
           product_id: productId,
@@ -229,6 +233,7 @@ export default function PurchaseForm({ onSaveSuccess }: Props) {
           bill_date: billDate || null,
           ts: billDate ? new Date(billDate + "T12:00:00").toISOString() : new Date().toISOString(),
         });
+        if (moveErr) throw new Error(`Could not save "${row.product}": ${moveErr.message}`);
       }
 
       alert("Purchase saved ✅");
@@ -246,7 +251,7 @@ export default function PurchaseForm({ onSaveSuccess }: Props) {
 
   // Check if selected supplier is a granite supplier
   const selectedSupplier = suppliers.find(
-    (s) => s.name?.toLowerCase() === supplierName.toLowerCase()
+    (s) => normalizePartyName(s.name) === normalizePartyName(supplierName)
   );
   const isGraniteSupplier = selectedSupplier
     ? GRANITE_SUPPLIER_IDS.includes(selectedSupplier.id)

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { findSupplierByName } from "@/lib/parties";
 import type { Database } from "@/types/supabase";
 
 type Payment        = Database["public"]["Tables"]["payments"]["Insert"];
@@ -131,11 +132,8 @@ export async function POST(req: Request) {
           const rName = p.recipientName.trim();
           
           // Check if the recipient name matches an existing supplier
-          const { data: supplierMatch } = await supabase
-            .from("suppliers")
-            .select("id")
-            .ilike("name", rName)
-            .maybeSingle();
+          // Supplier names are the master list; match ignoring case / extra spaces
+          const supplierMatch = await findSupplierByName(supabase, rName);
 
           if (supplierMatch) {
             payments.push({

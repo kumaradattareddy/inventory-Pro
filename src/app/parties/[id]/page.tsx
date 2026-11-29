@@ -1,14 +1,36 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
+import { RecordPaymentForm, DeletePaymentButton } from "./party-actions";
+import { isStockCorrection } from "@/lib/parties";
+
+export const dynamic = "force-dynamic";
 
 type LedgerItem = {
   id: string;
   date: string;
-  type: "Purchase" | "Payment" | "Adjustment";
+  type: "Purchase" | "Payout" | "Payment" | "Adjustment";
   details: string;
   amount_in: number;
   amount_out: number;
   running_balance?: number;
+  paymentId?: string; // set for manually-entered entries that can be deleted here
+};
+
+const METHOD_LABELS: Record<string, string> = {
+  cash: "Cash",
+  rtgs: "RTGS",
+  neft: "NEFT",
+  imps: "IMPS",
+  upi: "UPI",
+  cheque: "Cheque",
+  bank: "Bank",
+};
+
+const TYPE_STYLES: Record<LedgerItem["type"], { bg: string; color: string; border: string }> = {
+  Purchase: { bg: "#fff7ed", color: "#c2410c", border: "#fed7aa" },
+  Payout: { bg: "#f5f3ff", color: "#6d28d9", border: "#ddd6fe" },
+  Payment: { bg: "#f0fdf4", color: "#15803d", border: "#bbf7d0" },
+  Adjustment: { bg: "#f1f5f9", color: "#475569", border: "#e2e8f0" },
 };
 
 export default async function PartyDetailsPage(props: { params: Promise<{ id: string }> }) {
@@ -46,17 +68,18 @@ export default async function PartyDetailsPage(props: { params: Promise<{ id: st
   const purchases = await fetchAll(
     supabase
       .from("stock_moves")
-      .select("id, ts, qty, price_per_unit, products(name, unit)")
+      .select("id, ts, qty, price_per_unit, notes, products(name, unit)")
       .eq("supplier_id", supplierId)
       .eq("kind", "purchase")
       .order("ts", { ascending: true })
   );
 
-  // 3. Fetch Payments & Adjustments
+  // 3. Fetch Payments & Adjustments (supplier rows only — party_id alone can clash with customer ids)
   const payments = await fetchAll(
     supabase
       .from("payments")
       .select("*")
+      .eq("party_type", "supplier")
       .eq("party_id", supplierId)
       .order("ts", { ascending: true })
   );
@@ -91,17 +114,19 @@ export default async function PartyDetailsPage(props: { params: Promise<{ id: st
   // Group purchases by exact timestamp to form "Bills"
   if (purchases && purchases.length > 0) {
     const purchaseGroups = new Map<string, { total: number, itemsCount: number, firstItemId: string, items: string[] }>();
-    
+
     purchases.forEach((p: any) => {
+      // Stock corrections don't change what we owe the supplier
+      if (isStockCorrection(p.notes)) return;
       const ts = p.ts;
       const total = (Number(p.qty) || 0) * (Number(p.price_per_unit) || 0);
       const productName = p.products?.name || "Unknown Item";
       const qtyStr = `${p.qty} ${p.products?.unit || ''}`.trim();
-      
+
       if (!purchaseGroups.has(ts)) {
         purchaseGroups.set(ts, { total: 0, itemsCount: 0, firstItemId: p.id, items: [] });
       }
-      
+
       const group = purchaseGroups.get(ts)!;
       group.total += total;
       group.itemsCount += 1;
@@ -120,29 +145,51 @@ export default async function PartyDetailsPage(props: { params: Promise<{ id: st
     }
   }
 
+  // Totals split by where the money came from
+  let totalBought = 0;      // purchases + extra charges
+  let paidViaPayouts = 0;   // paid out of a customer's bill
+  let paidDirect = 0;       // cash / RTGS / UPI etc. entered by hand
+  let discounts = 0;        // discount / credit adjustments
+  let refunds = 0;          // supplier gave money back (direction 'in', not an adjustment)
+
   // Add payments and adjustments
   if (payments) {
     payments.forEach((p: any) => {
+      const amt = Number(p.amount) || 0;
       const isOut = p.direction === "out";
       const isAdjustment = p.notes?.includes("[Adjustment]");
-      
-      let detailsStr = p.notes || `Payment (${p.method})`;
-      if (!p.notes && p.bill_no) {
+      const methodLabel = METHOD_LABELS[(p.method || "").toLowerCase()] || p.method || "Cash";
+
+      let type: LedgerItem["type"];
+      let detailsStr: string;
+
+      if (p.bill_no) {
+        type = "Payout";
         const cName = billCustomerMap.get(p.bill_no);
-        if (cName) {
-          detailsStr = `Payout from Sale #${p.bill_no} (${cName}) (${p.method})`;
-        } else {
-          detailsStr = `Payout from Sale #${p.bill_no} (${p.method})`;
-        }
+        detailsStr = `From Sale #${p.bill_no}${cName ? ` (${cName})` : ""}`;
+        if (p.notes) detailsStr += ` — ${p.notes}`;
+        if (isOut) paidViaPayouts += amt; else refunds += amt;
+      } else if (isAdjustment) {
+        type = "Adjustment";
+        detailsStr = p.notes.replace("[Adjustment]", "").trim() || "Adjustment";
+        if (isOut) discounts += amt; else totalBought += amt;
+      } else {
+        type = "Payment";
+        const parts = [methodLabel];
+        if (p.instrument_ref) parts.push(`Ref ${p.instrument_ref}`);
+        if (p.notes) parts.push(p.notes);
+        detailsStr = parts.join(" • ");
+        if (isOut) paidDirect += amt; else refunds += amt;
       }
 
       ledger.push({
         id: `pay-${p.id}`,
         date: p.ts,
-        type: isAdjustment ? "Adjustment" : "Payment",
+        type,
         details: detailsStr,
-        amount_in: !isOut ? Number(p.amount) : 0, // direction 'in' means we owe them more (e.g. debit adjustment) or refund
-        amount_out: isOut ? Number(p.amount) : 0, // direction 'out' means we paid them (reduces debt)
+        amount_in: !isOut ? amt : 0, // direction 'in' means we owe them more (e.g. debit adjustment) or refund
+        amount_out: isOut ? amt : 0, // direction 'out' means we paid them (reduces debt)
+        paymentId: p.bill_no ? undefined : String(p.id),
       });
     });
   }
@@ -151,13 +198,15 @@ export default async function PartyDetailsPage(props: { params: Promise<{ id: st
   ledger.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
   // Calculate running balance exactly
-  let runningBal = Number(supplier.opening_balance) || 0;
-  
+  const openingBalance = Number(supplier.opening_balance) || 0;
+  let runningBal = openingBalance;
+
   for (const item of ledger) {
+    if (item.type === "Purchase") totalBought += item.amount_in;
     const rawRunning = runningBal + item.amount_in - item.amount_out;
     runningBal = Math.round(rawRunning * 100) / 100;
     item.running_balance = runningBal === -0 ? 0 : runningBal;
-    
+
     // Round display amounts too
     item.amount_in = Math.round(item.amount_in * 100) / 100;
     item.amount_out = Math.round(item.amount_out * 100) / 100;
@@ -166,10 +215,40 @@ export default async function PartyDetailsPage(props: { params: Promise<{ id: st
   // Reverse sort for display (newest first)
   ledger.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-  const totalPurchases = ledger.reduce((sum, item) => sum + item.amount_in, 0);
-  const totalPaid = ledger.reduce((sum, item) => sum + item.amount_out, 0);
+  const r2 = (n: number) => Math.round(n * 100) / 100;
   const currentBalance = runningBal;
   const isDue = currentBalance > 0;
+
+  const cards: { label: string; value: string; bg: string; border: string; labelColor: string; valueColor: string; sub?: string }[] = [
+    {
+      label: "Opening Balance",
+      value: `₹${openingBalance.toLocaleString("en-IN")}`,
+      bg: "#fff", border: "#e2e8f0", labelColor: "#94a3b8", valueColor: "#334155",
+    },
+    {
+      label: "Total Bought",
+      value: `+₹${r2(totalBought).toLocaleString("en-IN")}`,
+      bg: "linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)", border: "#bfdbfe", labelColor: "#1e40af", valueColor: "#1d4ed8",
+      sub: refunds > 0 ? `+₹${r2(refunds).toLocaleString("en-IN")} refunds received` : undefined,
+    },
+    {
+      label: "Paid via Customer Payouts",
+      value: `−₹${r2(paidViaPayouts).toLocaleString("en-IN")}`,
+      bg: "linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)", border: "#ddd6fe", labelColor: "#5b21b6", valueColor: "#6d28d9",
+    },
+    {
+      label: "Paid Directly (Cash / RTGS)",
+      value: `−₹${r2(paidDirect).toLocaleString("en-IN")}`,
+      bg: "linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)", border: "#bbf7d0", labelColor: "#166534", valueColor: "#15803d",
+      sub: discounts > 0 ? `−₹${r2(discounts).toLocaleString("en-IN")} discounts` : undefined,
+    },
+    {
+      label: isDue ? "Balance To Pay" : currentBalance < 0 ? "Overpaid (Advance)" : "Settled",
+      value: `₹${Math.abs(currentBalance).toLocaleString("en-IN")}`,
+      bg: isDue ? "linear-gradient(135deg, #fef2f2 0%, #fff1f2 100%)" : "linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%)",
+      border: isDue ? "#fecdd3" : "#bbf7d0", labelColor: isDue ? "#9f1239" : "#166534", valueColor: isDue ? "#be123c" : "#15803d",
+    },
+  ];
 
   return (
     <div className="page" style={{ maxWidth: 1100, margin: "0 auto" }}>
@@ -201,71 +280,31 @@ export default async function PartyDetailsPage(props: { params: Promise<{ id: st
       </div>
 
       {/* Stats Cards */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 14, marginTop: 24 }}>
-        <div style={{
-          background: "#fff",
-          border: "1px solid #e2e8f0",
-          borderRadius: 12,
-          padding: "16px 20px",
-          boxShadow: "0 1px 3px rgba(0,0,0,0.04)",
-        }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-            Opening Balance
-          </div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: "#334155", marginTop: 4 }}>
-            ₹{(supplier.opening_balance || 0).toLocaleString("en-IN")}
-          </div>
-        </div>
-
-        <div style={{
-          background: "linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)",
-          border: "1px solid #bfdbfe",
-          borderRadius: 12,
-          padding: "16px 20px",
-        }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#1e40af", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-            Total Billed
-          </div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: "#1d4ed8", marginTop: 4 }}>
-            +₹{totalPurchases.toLocaleString("en-IN")}
-          </div>
-        </div>
-
-        <div style={{
-          background: "linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)",
-          border: "1px solid #bbf7d0",
-          borderRadius: 12,
-          padding: "16px 20px",
-        }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#166534", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-            Total Paid
-          </div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: "#15803d", marginTop: 4 }}>
-            −₹{totalPaid.toLocaleString("en-IN")}
-          </div>
-        </div>
-
-        <div style={{
-          background: isDue
-            ? "linear-gradient(135deg, #fef2f2 0%, #fff1f2 100%)"
-            : "linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%)",
-          border: `1px solid ${isDue ? "#fecdd3" : "#bbf7d0"}`,
-          borderRadius: 12,
-          padding: "16px 20px",
-        }}>
-          <div style={{
-            fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em",
-            color: isDue ? "#9f1239" : "#166534",
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 14, marginTop: 24 }}>
+        {cards.map((c) => (
+          <div key={c.label} style={{
+            background: c.bg,
+            border: `1px solid ${c.border}`,
+            borderRadius: 12,
+            padding: "16px 20px",
+            boxShadow: "0 1px 3px rgba(0,0,0,0.04)",
           }}>
-            Net Balance
+            <div style={{ fontSize: 11, fontWeight: 700, color: c.labelColor, textTransform: "uppercase", letterSpacing: "0.05em" }}>
+              {c.label}
+            </div>
+            <div style={{ fontSize: 22, fontWeight: 800, color: c.valueColor, marginTop: 4 }}>
+              {c.value}
+            </div>
+            {c.sub && (
+              <div style={{ fontSize: 11, color: "#64748b", marginTop: 2, fontWeight: 500 }}>{c.sub}</div>
+            )}
           </div>
-          <div style={{
-            fontSize: 22, fontWeight: 800, marginTop: 4,
-            color: isDue ? "#be123c" : "#15803d",
-          }}>
-            ₹{currentBalance.toLocaleString("en-IN")}
-          </div>
-        </div>
+        ))}
+      </div>
+
+      {/* Record a payment made outside the system (cash / RTGS etc.) */}
+      <div style={{ marginTop: 20 }}>
+        <RecordPaymentForm supplierId={supplierId} balance={currentBalance} />
       </div>
 
       {/* Ledger Table */}
@@ -292,11 +331,14 @@ export default async function PartyDetailsPage(props: { params: Promise<{ id: st
               <th style={{ padding: "14px 20px", textAlign: "right", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Billed (+)</th>
               <th style={{ padding: "14px 20px", textAlign: "right", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Paid (−)</th>
               <th style={{ padding: "14px 20px", textAlign: "right", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Balance</th>
+              <th style={{ padding: "14px 8px", width: 36 }}></th>
             </tr>
           </thead>
           <tbody>
             {ledger.length ? (
-              ledger.map((t) => (
+              ledger.map((t) => {
+                const ts = TYPE_STYLES[t.type];
+                return (
                 <tr key={t.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
                   <td style={{ padding: "16px 20px", fontSize: 13, color: "#64748b", fontWeight: 500, whiteSpace: "nowrap" }}>
                     {new Date(t.date).toLocaleDateString("en-IN", {
@@ -314,9 +356,9 @@ export default async function PartyDetailsPage(props: { params: Promise<{ id: st
                       fontWeight: 700,
                       textTransform: "uppercase",
                       letterSpacing: "0.03em",
-                      background: t.type === 'Purchase' ? '#fff7ed' : t.type === 'Payment' ? '#f0fdf4' : '#f1f5f9',
-                      color: t.type === 'Purchase' ? '#c2410c' : t.type === 'Payment' ? '#15803d' : '#475569',
-                      border: `1px solid ${t.type === 'Purchase' ? '#fed7aa' : t.type === 'Payment' ? '#bbf7d0' : '#e2e8f0'}`,
+                      background: ts.bg,
+                      color: ts.color,
+                      border: `1px solid ${ts.border}`,
                     }}>
                       {t.type}
                     </span>
@@ -333,11 +375,15 @@ export default async function PartyDetailsPage(props: { params: Promise<{ id: st
                   <td style={{ padding: "16px 20px", textAlign: "right", fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
                     ₹{(t.running_balance || 0).toLocaleString("en-IN")}
                   </td>
+                  <td style={{ padding: "16px 8px", textAlign: "center" }}>
+                    {t.paymentId && <DeletePaymentButton supplierId={supplierId} paymentId={t.paymentId} />}
+                  </td>
                 </tr>
-              ))
+                );
+              })
             ) : (
               <tr>
-                <td colSpan={6} style={{ padding: 64, textAlign: "center", color: "#94a3b8", fontSize: 15 }}>
+                <td colSpan={7} style={{ padding: 64, textAlign: "center", color: "#94a3b8", fontSize: 15 }}>
                   No transactions found for this supplier.
                 </td>
               </tr>

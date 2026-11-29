@@ -40,6 +40,9 @@ export default function RootLayout({
             <SidebarNavItem href="/bills" icon="bills">
               Daily Bills
             </SidebarNavItem>
+            <SidebarNavItem href="/unpaid-bills" icon="unpaid">
+              Customer Dues
+            </SidebarNavItem>
             <SidebarNavItem href="/executives" icon="users">
               Executives
             </SidebarNavItem>

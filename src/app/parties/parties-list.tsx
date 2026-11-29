@@ -2,13 +2,14 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { format } from "date-fns";
 
 type PartyData = {
   id: number;
   name: string;
   totalPurchases: number;
   totalPaid: number;
+  paidViaPayouts: number;
+  paidDirect: number;
   balance: number;
 };
 
@@ -27,8 +28,6 @@ export default function PartiesList({ initialParties }: { initialParties: PartyD
 
   // Summary stats
   const totalDue = parties.reduce((s, p) => s + Math.max(p.balance, 0), 0);
-  const totalOverpaid = parties.reduce((s, p) => s + Math.max(-p.balance, 0), 0);
-  const suppliersWithDue = parties.filter(p => p.balance > 0).length;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, margin: "-28px -8px 0 -8px", width: "calc(100% + 16px)" }}>
@@ -78,8 +77,9 @@ export default function PartiesList({ initialParties }: { initialParties: PartyD
             <tr style={{ background: "#f8fafc" }}>
               <th style={{ padding: "14px 20px", textAlign: "left", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Supplier</th>
               <th style={{ padding: "14px 20px", textAlign: "right", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Total Bought</th>
-              <th style={{ padding: "14px 20px", textAlign: "right", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Total Paid</th>
-              <th style={{ padding: "14px 20px", textAlign: "right", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Balance Due</th>
+              <th style={{ padding: "14px 20px", textAlign: "right", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Via Payouts</th>
+              <th style={{ padding: "14px 20px", textAlign: "right", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Paid Direct</th>
+              <th style={{ padding: "14px 20px", textAlign: "right", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Balance To Pay</th>
               <th style={{ padding: "14px 20px", textAlign: "center", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>Action</th>
             </tr>
           </thead>
@@ -97,8 +97,11 @@ export default function PartiesList({ initialParties }: { initialParties: PartyD
                   <td style={{ padding: "16px 20px", textAlign: "right", color: "#64748b", fontSize: 14, fontWeight: 500 }}>
                     ₹{p.totalPurchases.toLocaleString("en-IN")}
                   </td>
+                  <td style={{ padding: "16px 20px", textAlign: "right", color: "#6d28d9", fontSize: 14, fontWeight: 600 }}>
+                    ₹{p.paidViaPayouts.toLocaleString("en-IN")}
+                  </td>
                   <td style={{ padding: "16px 20px", textAlign: "right", color: "#15803d", fontSize: 14, fontWeight: 600 }}>
-                    ₹{p.totalPaid.toLocaleString("en-IN")}
+                    ₹{p.paidDirect.toLocaleString("en-IN")}
                   </td>
                   <td style={{ padding: "16px 20px", textAlign: "right" }}>
                     <span style={{
@@ -131,7 +134,7 @@ export default function PartiesList({ initialParties }: { initialParties: PartyD
                       onMouseEnter={e => (e.currentTarget.style.background = "#1d4ed8")}
                       onMouseLeave={e => (e.currentTarget.style.background = "#2563eb")}
                     >
-                      View
+                      View / Pay
                     </Link>
                   </td>
                 </tr>
@@ -139,7 +142,7 @@ export default function PartiesList({ initialParties }: { initialParties: PartyD
             })}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={5} style={{ padding: 48, textAlign: "center", color: "#9ca3af", fontSize: 15 }}>
+                <td colSpan={6} style={{ padding: 48, textAlign: "center", color: "#9ca3af", fontSize: 15 }}>
                   No suppliers found.
                 </td>
               </tr>
