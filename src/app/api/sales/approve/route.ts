@@ -143,6 +143,28 @@ export async function POST(req: Request) {
         };
       });
 
+    // RETURNS: saved as "sale" rows with NEGATIVE quantity. Every report
+    // already works out stock as "minus sold qty" and amounts as qty x rate,
+    // so a negative row automatically puts the stock back and reduces what
+    // the customer owes, the bill total and sales in Profit & Loss.
+    if (Array.isArray(body.returns)) {
+      for (const r of body.returns) {
+        if (!r?.product_id) continue;
+        const isGranite = r.material?.toLowerCase() === "granite";
+        const qty = isGranite ? Number(r.qty_sqft) || 0 : Number(r.qty) || 0;
+        if (qty <= 0) continue;
+        stockMoves.push({
+          ts,
+          kind: "sale",
+          bill_date: billDate,
+          product_id: r.product_id,
+          qty: -qty,
+          qty_pcs: isGranite ? -(Number(r.qty) || 0) : null,
+          price_per_unit: Number(r.rate) || 0,
+        });
+      }
+    }
+
     // PAYMENTS
     const payments: PaymentSpec[] = [];
     const totalIn =

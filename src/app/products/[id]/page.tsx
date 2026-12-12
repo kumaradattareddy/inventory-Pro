@@ -161,8 +161,13 @@ export default async function ProductHistory({
                   ? executiveMap[m.bill_no]
                   : '-'
 
+              // Returns are saved as sale rows with negative qty.
+              const isReturn = m.kind === 'sale' && Number(m.qty) < 0
+
               const badgeClass =
-                m.kind === 'sale'
+                isReturn
+                  ? 'stock-badge adj-in'
+                  : m.kind === 'sale'
                   ? 'stock-badge sale'
                   : m.kind === 'purchase'
                   ? 'stock-badge purchase'
@@ -179,7 +184,7 @@ export default async function ProductHistory({
                   </td>
                   <td>
                     <span className={badgeClass}>
-                      {m.kind?.replace(/_/g, ' ').toUpperCase()}
+                      {isReturn ? 'RETURN' : m.kind?.replace(/_/g, ' ').toUpperCase()}
                     </span>
                   </td>
                   <td>

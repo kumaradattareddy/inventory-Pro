@@ -257,6 +257,9 @@ export default function SalesPage() {
   const [formKey, setFormKey] = useState(0);
 
   const [rows, setRows] = useState<Row[]>([makeEmptyRow()]);
+  // Products the customer is returning (saved as stock coming back in and
+  // reduce what the customer owes).
+  const [returnRows, setReturnRows] = useState<Row[]>([]);
   const [billNo, setBillNo] = useState("");
   const [billDate, setBillDate] = useState(
     new Date().toISOString().split("T")[0]
@@ -529,7 +532,12 @@ export default function SalesPage() {
     n(transport) +
     extraCharges.reduce((s, c) => s + n(c.amount), 0);
   const totalDiscount = n(discount.amount);
-  const grandTotal = subtotal + totalCharges - totalDiscount;
+  const totalReturns = returnRows.reduce((s, r) => {
+    const isGranite = r.material?.toLowerCase() === "granite";
+    const qtyToUse = isGranite ? n(r.qty_sqft) : n(r.qty);
+    return s + qtyToUse * n(r.rate);
+  }, 0);
+  const grandTotal = subtotal + totalCharges - totalDiscount - totalReturns;
   const totalReceived = n(customerPayment.advance) + n(customerPayment.paidNow);
   const totalPayouts = payouts.reduce((s, p) => s + n(p.amount), 0);
   const balanceDue = grandTotal - totalReceived;
@@ -543,6 +551,12 @@ export default function SalesPage() {
     setRows((p) => p.filter((r) => r._rowId !== rowId));
   const patchRow = (rowId: string, patch: Partial<Row>) =>
     setRows((p) => p.map((r) => (r._rowId === rowId ? { ...r, ...patch } : r)));
+
+  const addReturnRow = () => setReturnRows((p) => [...p, makeEmptyRow()]);
+  const removeReturnRow = (rowId: string) =>
+    setReturnRows((p) => p.filter((r) => r._rowId !== rowId));
+  const patchReturnRow = (rowId: string, patch: Partial<Row>) =>
+    setReturnRows((p) => p.map((r) => (r._rowId === rowId ? { ...r, ...patch } : r)));
 
   const addPayout = () => setPayouts((p) => [...p, makeInitialPayout()]);
   const removePayout = (i: number) =>
@@ -763,6 +777,16 @@ export default function SalesPage() {
         .filter((c) => c.name?.trim())
         .map((c) => ({ ...c, amount: n(c.amount) })),
       discount: { ...discount, amount: n(discount.amount) },
+      returns: returnRows
+        .filter((r) => r.product_id && (n(r.qty) > 0 || n(r.qty_sqft) > 0))
+        .map((r) => ({
+          product_id: r.product_id,
+          product: r.product,
+          material: r.material,
+          qty: n(r.qty),
+          qty_sqft: n(r.qty_sqft),
+          rate: n(r.rate),
+        })),
     };
 
     if (!payload.billNo || !payload.customerName) {
@@ -772,7 +796,7 @@ export default function SalesPage() {
     }
 
     // Validation: Ensure all rows with a name have a resolved ID (to prevent duplicates/ghost products)
-    const invalidRows = rows.filter(
+    const invalidRows = [...rows, ...returnRows].filter(
       (r) => r.product.trim() && !r.product_id
     );
     if (invalidRows.length > 0) {
@@ -1318,6 +1342,121 @@ export default function SalesPage() {
         </div>
       </div>
 
+      {/* Returns: products the customer gives back. Saved as stock coming
+          back in, and reduces what the customer owes on this bill. */}
+      <div className="card">
+        <div className="card-header">
+          <h2 className="card-title">Returns</h2>
+        </div>
+        <div className="card-body" style={{ overflow: "visible" }}>
+          {returnRows.length > 0 && (
+            <table className="data-table items-table" style={{ overflow: "visible" }}>
+              <thead>
+                <tr>
+                  <th style={{ width: "40%" }}>Product Returned</th>
+                  <th style={{ width: "90px" }}>Pcs</th>
+                  <th style={{ width: "90px" }}>Qty / SqFt</th>
+                  <th style={{ width: "90px" }}>Rate</th>
+                  <th style={{ width: "100px" }}>Amount</th>
+                  <th style={{ width: "28px" }}></th>
+                </tr>
+              </thead>
+              <tbody>
+                {returnRows.map((r) => {
+                  const isGranite = r.material?.toLowerCase() === "granite";
+                  const qtyToUse = isGranite ? n(r.qty_sqft) : n(r.qty);
+                  return (
+                    <tr key={r._rowId}>
+                      <td style={{ position: "relative", overflow: "visible" }}>
+                        <AutocompleteInput
+                          value={r.product}
+                          onChange={(v) => patchReturnRow(r._rowId, { product: v, product_id: null })}
+                          onSelect={(p: ProductLite) => {
+                            const g = p.material?.toLowerCase() === "granite";
+                            patchReturnRow(r._rowId, {
+                              product_id: p.id,
+                              product: p.name || "",
+                              material: p.material || "",
+                              size: p.size || "",
+                              unit: g ? "pcs" : (p.unit || ""),
+                              rate: typeof p.rate === "number" ? String(p.rate) : r.rate,
+                            });
+                          }}
+                          fetchSuggestions={productRecommender}
+                          placeholder="Type to search product..."
+                          renderItem={(p: ProductLite) => (
+                            <div className="flex flex-col">
+                              <span className="font-medium">{p.name}</span>
+                              <span className="text-xs opacity-70">
+                                {(p.material || "—") + " · " + (p.size || "—")}
+                                {p.unit ? ` · ${p.unit}` : ""}
+                              </span>
+                            </div>
+                          )}
+                          reserveSpace
+                        />
+                        {r.product_id && (
+                          <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                            {[r.material, r.size, isGranite ? "" : r.unit].filter(Boolean).join(" · ")}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        {isGranite ? (
+                          <input
+                            type="text"
+                            className="form-input bg-blue-50 border-blue-200"
+                            value={r.qty}
+                            onChange={(e) => handleNum((v) => patchReturnRow(r._rowId, { qty: v }), e.target.value)}
+                            placeholder="Pcs"
+                          />
+                        ) : (
+                          <span style={{ color: "#94a3b8", fontSize: 12 }}>—</span>
+                        )}
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          className="form-input"
+                          value={isGranite ? r.qty_sqft || "" : r.qty}
+                          onChange={(e) =>
+                            handleNum(
+                              (v) => patchReturnRow(r._rowId, isGranite ? { qty_sqft: v } : { qty: v }),
+                              e.target.value
+                            )
+                          }
+                          placeholder={isGranite ? "Sq Ft" : "Qty"}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          className="form-input"
+                          value={r.rate}
+                          onChange={(e) => handleNum((v) => patchReturnRow(r._rowId, { rate: v }), e.target.value)}
+                          placeholder="Rate"
+                        />
+                      </td>
+                      <td className="amount-cell" style={{ color: "#059669" }}>
+                        - ₹{(qtyToUse * n(r.rate)).toLocaleString("en-IN")}
+                      </td>
+                      <td>
+                        <button className="btn btn-danger" onClick={() => removeReturnRow(r._rowId)} title="Remove">
+                          ✕
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+          <button className="btn btn-secondary" style={{ marginTop: returnRows.length ? 16 : 0 }} onClick={addReturnRow}>
+            + Add Return
+          </button>
+        </div>
+      </div>
+
       {/* Summary + Payouts */}
       <div className="grid md:grid-cols-2 gap-6">
         <div className="card">
@@ -1344,6 +1483,14 @@ export default function SalesPage() {
                   - ₹{totalDiscount.toLocaleString("en-IN")}
                 </span>
               </div>
+              {totalReturns > 0 && (
+                <div className="summary-row">
+                  <span className="summary-label">Returns</span>
+                  <span className="summary-value text-green">
+                    - ₹{totalReturns.toLocaleString("en-IN")}
+                  </span>
+                </div>
+              )}
               <div className="summary-total-row">
                 <span className="summary-label">Grand Total</span>
                 <span className="summary-value">

@@ -339,12 +339,16 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                     <tbody>
                       {items.map((t, i) => {
                         const sign = t.amount < 0 ? "−" : "+";
+                        // Returns are saved as sale rows with negative qty.
+                        const isReturn = t.type === "Sale" && Number(t.qty) < 0;
                         return (
-                          <tr key={i}>
+                          <tr key={i} style={isReturn ? { background: "#f0fdf4" } : undefined}>
                             <td>
                               {new Date(t.date).toLocaleDateString("en-IN")}
                             </td>
-                            <td>{t.type}</td>
+                            <td style={isReturn ? { color: "#047857", fontWeight: 700 } : undefined}>
+                              {isReturn ? "Return" : t.type}
+                            </td>
                             <td>
                               {t.details}
                               {t.granite_size && (
@@ -355,7 +359,9 @@ export default function CustomerDetailClient({ id }: { id: string }) {
                             </td>
                             <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                               {/* @ts-ignore */}
-                              {t.qty_pcs ? `${t.qty_pcs} Pcs / ${t.qty} SqFt` : (t.qty ?? "—")}
+                              {t.qty_pcs
+                                ? `${Math.abs(Number(t.qty_pcs))} Pcs / ${Math.abs(Number(t.qty))} SqFt`
+                                : t.qty != null ? Math.abs(Number(t.qty)) : "—"}
                             </td>
                             <td style={{ textAlign: "right" }}>
                               {t.price_per_unit

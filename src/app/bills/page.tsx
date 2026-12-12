@@ -409,28 +409,35 @@ export default function DailyBillsPage() {
                            </tr>
                          </thead>
                          <tbody>
-                           {bill.items.map((item, i) => (
-                             <tr key={i}>
+                           {bill.items.map((item, i) => {
+                             // Returns are saved as sale rows with negative qty.
+                             const isReturn = item.type === "Sale" && Number(item.qty) < 0;
+                             const isMinus = isReturn || ["Payment", "Payout", "Discount"].includes(item.type);
+                             return (
+                             <tr key={i} style={isReturn ? { background: "#f0fdf4" } : undefined}>
                                <td style={{ width: 140 }}>
                                  {format(new Date(item.date), "dd/MM/yyyy")}
                                </td>
                                <td style={{ width: 100 }}>
-                                 <span className="db-table-type">{item.type}</span>
+                                 <span className="db-table-type" style={isReturn ? { color: "#047857", fontWeight: 700 } : undefined}>
+                                   {isReturn ? "Return" : item.type}
+                                 </span>
                                </td>
                                <td className="text-gray-700">{item.details}</td>
                                <td className="db-amount right" style={{ color: "#6b7280", width: 130, whiteSpace: "nowrap" }}>
                                  {/* @ts-ignore */}
-                                 {item.qty_pcs ? `${item.qty_pcs} Pcs / ${item.qty} SqFt` : (item.qty || "—")}
+                                 {item.qty_pcs ? `${Math.abs(Number(item.qty_pcs))} Pcs / ${Math.abs(Number(item.qty))} SqFt` : (item.qty ? Math.abs(Number(item.qty)) : "—")}
                                </td>
                                <td className="db-amount right" style={{ color: "#6b7280", width: 100 }}>
                                  {item.price_per_unit ? `₹${item.price_per_unit.toLocaleString("en-IN")}` : "—"}
                                </td>
-                               <td className={`db-amount right ${["Payment", "Payout", "Discount"].includes(item.type) ? 'minus' : 'plus'}`} style={{ width: 140 }}>
-                                  {["Payment", "Payout", "Discount"].includes(item.type) ? "" : "+"}
+                               <td className={`db-amount right ${isMinus ? 'minus' : 'plus'}`} style={{ width: 140 }}>
+                                  {isReturn ? "−" : isMinus ? "" : "+"}
                                   ₹{Math.abs(item.amount).toLocaleString("en-IN")}
                                </td>
                              </tr>
-                           ))}
+                             );
+                           })}
                          </tbody>
                        </table>
                      </div>
